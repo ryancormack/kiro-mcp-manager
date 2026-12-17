@@ -144,7 +144,7 @@ final class MCPConfigManager {
                 transform(&config)
 
                 let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
                 try encoder.encode(config).write(to: url)
                 return .success(())
             } catch {
@@ -191,6 +191,17 @@ final class MCPConfigManager {
         }
     }
 
+    /// Updates an existing server in place. When the name changes, the old
+    /// entry is removed so the operation behaves as a rename.
+    func updateServer(originalName: String, name: String, server: McpServer) {
+        mutateConfig { config in
+            if originalName != name {
+                config.mcpServers.removeValue(forKey: originalName)
+            }
+            config.mcpServers[name] = server
+        }
+    }
+
     func deleteServer(name: String) {
         mutateConfig { config in
             config.mcpServers.removeValue(forKey: name)
@@ -199,6 +210,32 @@ final class MCPConfigManager {
 
     func serverExists(name: String) -> Bool {
         servers.contains { $0.name == name }
+    }
+
+    func server(named name: String) -> McpServer? {
+        servers.first { $0.name == name }?.server
+    }
+
+    func setAutoApprove(serverName: String, tools: [String]) {
+        mutateConfig { config in
+            guard var server = config.mcpServers[serverName] else { return }
+            server.setAutoApprove(tools)
+            config.mcpServers[serverName] = server
+        }
+    }
+
+    func addAutoApproveTool(serverName: String, tool: String) {
+        let trimmed = tool.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+
+        mutateConfig { config in
+            guard var server = config.mcpServers[serverName] else { return }
+            var approved = server.autoApprove
+            guard !approved.contains(trimmed) else { return }
+            approved.append(trimmed)
+            server.setAutoApprove(approved)
+            config.mcpServers[serverName] = server
+        }
     }
 
     func openInEditor() {

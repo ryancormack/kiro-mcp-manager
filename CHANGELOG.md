@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Full Kiro CLI V3-era settings catalog (143 settings) covering the settings reference plus themes, kmux, voice, memory, and code review
+- Searchable settings UI with category sidebar, modified indicators, Modified-only filter, per-category override counts, and one-click reset to CLI defaults
+- Default-aware controls: known boolean defaults show their effective value; environment/theme-dependent booleans use Default / On / Off
+- Model Defaults editor with per-model effort levels (low, medium, high, xhigh, max), correct Claude `output_config` / GPT `reasoning` shapes, and full JSON editing
+- Structured spinner-verb editor and validated JSON editors for verbosity, status line, and kmux key-map records
+- MCP server editing, including command/args/env, URL/headers/env, OAuth fields, connect/request timeouts, and auto-approve tool lists
+- `autoApprove` management in the server list, including `*` for full trust
+
+### Changed
+- Settings are grouped into 15 categories with searchable labels, keys, and hints; the panel is wider and no longer cramped
+- `chat.showThinking` is now a picker (expanded / collapsed / off) and reads legacy boolean values correctly
+- MCP timeout settings are labelled in milliseconds, matching the CLI docs
+- `chat.modelDefaults` now writes the documented nested shape instead of the legacy flat `effort` shape
+- README updated for MCP configuration hot-reload (the old no-hot-reload warning is obsolete)
+
+### Fixed
+- Saving `mcp.json` no longer drops top-level keys the app does not model (for example `identityProvider`)
+- Boolean settings whose CLI default is on no longer appear off when unset
+- Fractional numeric settings such as `compaction.autoCompactionThreshold` are supported
+- New manually added MCP servers no longer get a spurious `type` field
+
 ## [1.0.0] - YYYY-MM-DD
 
 ### Added

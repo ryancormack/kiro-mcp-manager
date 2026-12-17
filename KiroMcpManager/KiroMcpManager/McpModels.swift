@@ -79,10 +79,22 @@ struct McpServer: Codable, Sendable {
 
     var serverType: String { isRemote ? "Remote" : "Local" }
 
-    var disabledTools: [String] {
-        guard case .array(let arr) = fields["disabledTools"] else { return [] }
-        return arr.compactMap { if case .string(let s) = $0 { return s } else { return nil } }
+    var command: String? {
+        if case .string(let v) = fields["command"] { return v }
+        return nil
     }
+
+    var args: [String] { stringArray(forKey: "args") }
+
+    var url: String? {
+        if case .string(let v) = fields["url"] { return v }
+        return nil
+    }
+
+    var env: [String: String] { stringMap(forKey: "env") }
+    var headers: [String: String] { stringMap(forKey: "headers") }
+
+    var disabledTools: [String] { stringArray(forKey: "disabledTools") }
 
     mutating func setDisabledTools(_ tools: [String]) {
         if tools.isEmpty {
@@ -95,32 +107,105 @@ struct McpServer: Codable, Sendable {
     func isToolDisabled(_ tool: String) -> Bool {
         disabledTools.contains(tool)
     }
+
+    /// Tool names Kiro may run without prompting. `"*"` auto-approves all tools.
+    var autoApprove: [String] { stringArray(forKey: "autoApprove") }
+
+    mutating func setAutoApprove(_ tools: [String]) {
+        if tools.isEmpty {
+            fields.removeValue(forKey: "autoApprove")
+        } else {
+            fields["autoApprove"] = .array(tools.map { .string($0) })
+        }
+    }
+
+    /// Per-tool-call limit in milliseconds (Kiro CLI 3.12+).
+    var requestTimeout: Int? {
+        if case .int(let v) = fields["requestTimeout"] { return v }
+        return nil
+    }
+
+    mutating func setRequestTimeout(_ value: Int?) {
+        if let value {
+            fields["requestTimeout"] = .int(value)
+        } else {
+            fields.removeValue(forKey: "requestTimeout")
+        }
+    }
+
+    /// Connection timeout in milliseconds. `timeout` wins over `timeoutMs`.
+    var timeout: Int? {
+        if case .int(let v) = fields["timeout"] { return v }
+        return nil
+    }
+
+    /// Top-level OAuth scopes. V3 (3.4+) prefers these over oauth.oauthScopes.
+    var oauthScopes: [String] { stringArray(forKey: "oauthScopes") }
+
+    var oauth: [String: AnyCodableValue]? {
+        if case .object(let v) = fields["oauth"] { return v }
+        return nil
+    }
+
+    private func stringArray(forKey key: String) -> [String] {
+        guard case .array(let arr) = fields[key] else { return [] }
+        return arr.compactMap { if case .string(let s) = $0 { return s } else { return nil } }
+    }
+
+    private func stringMap(forKey key: String) -> [String: String] {
+        guard case .object(let obj) = fields[key] else { return [:] }
+        var result: [String: String] = [:]
+        for (name, value) in obj {
+            if case .string(let text) = value { result[name] = text }
+        }
+        return result
+    }
 }
 
 // MARK: - McpConfig
 
-/// Top-level config: `{ "mcpServers": { ... } }`
+/// Top-level config. Keeps every top-level key (for example `identityProvider`)
+/// so a save never drops configuration the app does not model.
 struct McpConfig: Codable, Sendable {
-    var mcpServers: [String: McpServer]
+    var fields: [String: AnyCodableValue]
 
     init(mcpServers: [String: McpServer]) {
-        self.mcpServers = mcpServers
+        self.fields = ["mcpServers": Self.encodeServers(mcpServers)]
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case mcpServers
+    init(fields: [String: AnyCodableValue]) {
+        self.fields = fields
     }
 
-    /// Decodes tolerantly: a missing `mcpServers` key (e.g. an empty `{}` file,
-    /// which Kiro may create before any servers are configured) is treated as
-    /// an empty server map rather than a decoding error.
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mcpServers = try container.decodeIfPresent([String: McpServer].self, forKey: .mcpServers) ?? [:]
+        fields = try [String: AnyCodableValue](from: decoder)
     }
 
     func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(mcpServers, forKey: .mcpServers)
+        try fields.encode(to: encoder)
+    }
+
+    var mcpServers: [String: McpServer] {
+        get {
+            guard case .object(let obj) = fields["mcpServers"] else { return [:] }
+            var result: [String: McpServer] = [:]
+            for (name, value) in obj {
+                if case .object(let serverFields) = value {
+                    result[name] = McpServer(fields: serverFields)
+                }
+            }
+            return result
+        }
+        set {
+            fields["mcpServers"] = Self.encodeServers(newValue)
+        }
+    }
+
+    private static func encodeServers(_ servers: [String: McpServer]) -> AnyCodableValue {
+        var obj: [String: AnyCodableValue] = [:]
+        for (name, server) in servers {
+            obj[name] = .object(server.fields)
+        }
+        return .object(obj)
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AddServerView: View {
     @Bindable var manager: MCPConfigManager
+    var editing: ServerEditTarget?
     var onDismiss: () -> Void
 
     @State private var mode = 0 // 0 = Manual, 1 = Quick Add
@@ -17,33 +18,51 @@ struct AddServerView: View {
     @State private var url = ""
     @State private var headerPairs: [(key: String, value: String)] = [("", "")]
 
+    // Shared options
+    @State private var requestTimeout = ""
+    @State private var connectTimeout = ""
+    @State private var autoApproveString = ""
+
+    // OAuth (remote)
+    @State private var showOAuth = false
+    @State private var oauthClientID = ""
+    @State private var oauthIssuer = ""
+    @State private var oauthRedirectURI = ""
+    @State private var oauthClientMetadataURL = ""
+    @State private var oauthScopesString = ""
+    @State private var oauthMode = ""
+
     // Quick Add
     @State private var selectedPreset: QuickAddPreset?
     @State private var presetInputs: [String: String] = [:]
 
     // Validation
     @State private var validationError: String?
+    @State private var didLoadEditing = false
+
+    private var isEditing: Bool { editing != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add Server")
+            Text(isEditing ? "Edit Server" : "Add Server")
                 .font(.headline)
-                .padding(.bottom, 4)
+                .padding(.bottom, 2)
 
-            Picker("", selection: $mode) {
-                Text("Manual").tag(0)
-                Text("Quick Add").tag(1)
+            if !isEditing {
+                Picker("", selection: $mode) {
+                    Text("Manual").tag(0)
+                    Text("Quick Add").tag(1)
+                }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
 
             Divider()
 
-            // Only the form fields scroll; the header, mode picker, validation
-            // message, and action buttons stay pinned so the form never grows
-            // taller than the menu-bar panel and the buttons remain reachable.
+            // Only the form fields scroll; the header, validation message,
+            // and action buttons stay pinned so the buttons remain reachable.
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 12) {
-                    if mode == 0 {
+                    if mode == 0 || isEditing {
                         manualModeView
                     } else {
                         quickAddModeView
@@ -52,12 +71,13 @@ struct AddServerView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 2)
             }
-            .frame(minHeight: 50, maxHeight: 360)
+            .frame(minHeight: 80, maxHeight: 430)
 
             if let error = validationError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()
@@ -68,19 +88,20 @@ struct AddServerView: View {
                     onDismiss()
                 }
                 .keyboardShortcut(.cancelAction)
-                Button("Add Server") {
+                Button(isEditing ? "Save Changes" : "Add Server") {
                     addServer()
                 }
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(16)
+        .onAppear(perform: loadEditingIfNeeded)
     }
 
     // MARK: - Manual Mode
 
     private var manualModeView: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Picker("Type", selection: $serverType) {
                 Text("stdio").tag(0)
                 Text("HTTP").tag(1)
@@ -94,6 +115,36 @@ struct AddServerView: View {
             } else {
                 httpFieldsView
             }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Permissions & Timeouts")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+
+                LabeledTextField(
+                    label: "Auto-Approve Tools (comma-separated)",
+                    text: $autoApproveString,
+                    placeholder: "tool_one, tool_two, *"
+                )
+
+                HStack(spacing: 10) {
+                    LabeledTextField(
+                        label: "Connect Timeout (ms)",
+                        text: $connectTimeout,
+                        placeholder: "default"
+                    )
+                    LabeledTextField(
+                        label: "Request Timeout (ms)",
+                        text: $requestTimeout,
+                        placeholder: "default"
+                    )
+                }
+
+                Text("Connect timeout limits server startup. Request timeout limits each tool call; 0 means no limit. Both are optional.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -105,6 +156,10 @@ struct AddServerView: View {
             Text("Environment Variables")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            Text("Use ${VARIABLE_NAME} to reference an environment variable. Kiro asks for approval before expanding unapproved variables.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
             KeyValueEditor(pairs: $envPairs, keyPlaceholder: "KEY", valuePlaceholder: "value")
         }
     }
@@ -117,6 +172,40 @@ struct AddServerView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             KeyValueEditor(pairs: $headerPairs, keyPlaceholder: "Header", valuePlaceholder: "value")
+
+            Text("Environment Variables")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            KeyValueEditor(pairs: $envPairs, keyPlaceholder: "KEY", valuePlaceholder: "value")
+
+            DisclosureGroup(isExpanded: $showOAuth) {
+                VStack(alignment: .leading, spacing: 10) {
+                    LabeledTextField(label: "Client ID", text: $oauthClientID, placeholder: "pre-registered OAuth client ID")
+                    LabeledTextField(label: "Issuer", text: $oauthIssuer, placeholder: "https://auth.example.com")
+                    LabeledTextField(label: "Redirect URI", text: $oauthRedirectURI, placeholder: "http://localhost:7778/oauth/callback")
+                    LabeledTextField(label: "Client Metadata URL", text: $oauthClientMetadataURL, placeholder: "https://example.com/client.json")
+                    LabeledTextField(label: "OAuth Scopes (comma-separated)", text: $oauthScopesString, placeholder: "openid, email")
+
+                    Picker("Sign-in Mode", selection: $oauthMode) {
+                        Text("Default (browser)").tag("")
+                        Text("Browser").tag("browser")
+                        Text("Auto").tag("auto")
+                        Text("Enterprise").tag("enterprise")
+                        Text("Client credentials").tag("client-credentials")
+                    }
+                    .font(.callout)
+
+                    Text("Most servers use dynamic client registration and need no OAuth fields. Client secrets are stored by Kiro, not in mcp.json.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 6)
+            } label: {
+                Text("OAuth (optional)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -159,6 +248,47 @@ struct AddServerView: View {
         }
     }
 
+    // MARK: - Editing
+
+    private func loadEditingIfNeeded() {
+        guard !didLoadEditing else { return }
+        didLoadEditing = true
+        guard let editing else { return }
+
+        serverName = editing.name
+        let server = editing.server
+        serverType = server.isRemote ? 1 : 0
+        command = server.command ?? ""
+        argsString = server.args.joined(separator: ", ")
+        envPairs = Self.pairs(from: server.env)
+        url = server.url ?? ""
+        headerPairs = Self.pairs(from: server.headers)
+        requestTimeout = server.requestTimeout.map(String.init) ?? ""
+        connectTimeout = server.timeout.map(String.init) ?? ""
+        autoApproveString = server.autoApprove.joined(separator: ", ")
+        oauthScopesString = server.oauthScopes.joined(separator: ", ")
+
+        if let oauth = server.oauth {
+            oauthClientID = Self.stringValue(oauth["clientId"])
+            oauthIssuer = Self.stringValue(oauth["issuer"])
+            oauthRedirectURI = Self.stringValue(oauth["redirectUri"])
+            oauthClientMetadataURL = Self.stringValue(oauth["clientMetadataUrl"])
+            oauthMode = Self.stringValue(oauth["mode"])
+            showOAuth = true
+        }
+    }
+
+    private static func pairs(from dictionary: [String: String]) -> [(key: String, value: String)] {
+        let sorted = dictionary.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
+        if sorted.isEmpty { return [("", "")] }
+        return sorted.map { (key: $0.key, value: $0.value) }
+    }
+
+    private static func stringValue(_ value: AnyCodableValue?) -> String {
+        if case .string(let text) = value { return text }
+        return ""
+    }
+
     // MARK: - Actions
 
     private func selectPreset(_ preset: QuickAddPreset) {
@@ -179,73 +309,166 @@ struct AddServerView: View {
     private func addServer() {
         validationError = nil
 
-        if mode == 0 {
+        if isEditing {
+            saveManualServer()
+        } else if mode == 0 {
             addManualServer()
         } else {
             addPresetServer()
         }
     }
 
-    private func addManualServer() {
+    private func validatedName() -> String? {
         let trimmedName = serverName.trimmingCharacters(in: .whitespaces)
         guard !trimmedName.isEmpty else {
             validationError = "Server name is required."
-            return
+            return nil
         }
-        if manager.serverExists(name: trimmedName) {
+        let originalName = editing?.name
+        if trimmedName != originalName, manager.serverExists(name: trimmedName) {
             validationError = "A server named \"\(trimmedName)\" already exists."
-            return
+            return nil
         }
+        return trimmedName
+    }
+
+    private func addManualServer() {
+        guard let trimmedName = validatedName() else { return }
+        guard let server = buildManualServer() else { return }
+        manager.addServer(name: trimmedName, server: server)
+        onDismiss()
+    }
+
+    private func saveManualServer() {
+        guard let editing, let trimmedName = validatedName() else { return }
+        guard let server = buildManualServer() else { return }
+        manager.updateServer(originalName: editing.name, name: trimmedName, server: server)
+        onDismiss()
+    }
+
+    private func buildManualServer() -> McpServer? {
+        var fields = editing?.server.fields ?? [:]
 
         if serverType == 0 {
             let trimmedCommand = command.trimmingCharacters(in: .whitespaces)
             guard !trimmedCommand.isEmpty else {
                 validationError = "Command is required for stdio servers."
-                return
+                return nil
             }
 
-            var fields: [String: AnyCodableValue] = [
-                "command": .string(trimmedCommand),
-                "disabled": .bool(false),
-                "type": .string("stdio")
-            ]
+            fields["command"] = .string(trimmedCommand)
 
-            let args = argsString
-                .split(separator: ",")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            if !args.isEmpty {
+            let args = splitList(argsString)
+            if args.isEmpty {
+                fields.removeValue(forKey: "args")
+            } else {
                 fields["args"] = .array(args.map { .string($0) })
             }
 
             let env = buildDictionary(from: envPairs)
-            if !env.isEmpty {
+            if env.isEmpty {
+                fields.removeValue(forKey: "env")
+            } else {
                 fields["env"] = .object(env.mapValues { .string($0) })
             }
 
-            manager.addServer(name: trimmedName, server: McpServer(fields: fields))
+            fields.removeValue(forKey: "url")
+            fields.removeValue(forKey: "headers")
+            fields.removeValue(forKey: "oauth")
+            fields.removeValue(forKey: "oauthScopes")
+            if fields["type"] != nil { fields["type"] = .string("stdio") }
         } else {
             let trimmedURL = url.trimmingCharacters(in: .whitespaces)
             guard !trimmedURL.isEmpty else {
                 validationError = "URL is required for HTTP servers."
-                return
+                return nil
             }
 
-            var fields: [String: AnyCodableValue] = [
-                "url": .string(trimmedURL),
-                "disabled": .bool(false),
-                "type": .string("http")
-            ]
+            fields["url"] = .string(trimmedURL)
 
             let headers = buildDictionary(from: headerPairs)
-            if !headers.isEmpty {
+            if headers.isEmpty {
+                fields.removeValue(forKey: "headers")
+            } else {
                 fields["headers"] = .object(headers.mapValues { .string($0) })
             }
 
-            manager.addServer(name: trimmedName, server: McpServer(fields: fields))
+            let env = buildDictionary(from: envPairs)
+            if env.isEmpty {
+                fields.removeValue(forKey: "env")
+            } else {
+                fields["env"] = .object(env.mapValues { .string($0) })
+            }
+
+            fields.removeValue(forKey: "command")
+            fields.removeValue(forKey: "args")
+            if fields["type"] != nil { fields["type"] = .string("http") }
+
+            applyOAuth(to: &fields)
         }
 
-        onDismiss()
+        // Shared options.
+        if let value = Int(requestTimeout.trimmingCharacters(in: .whitespaces)) {
+            fields["requestTimeout"] = .int(value)
+        } else {
+            fields.removeValue(forKey: "requestTimeout")
+        }
+
+        if let value = Int(connectTimeout.trimmingCharacters(in: .whitespaces)) {
+            fields["timeout"] = .int(value)
+        } else {
+            fields.removeValue(forKey: "timeout")
+        }
+
+        let autoApprove = splitList(autoApproveString)
+        if autoApprove.isEmpty {
+            fields.removeValue(forKey: "autoApprove")
+        } else {
+            fields["autoApprove"] = .array(autoApprove.map { .string($0) })
+        }
+
+        if editing == nil {
+            fields["disabled"] = .bool(false)
+        }
+
+        return McpServer(fields: fields)
+    }
+
+    private func applyOAuth(to fields: inout [String: AnyCodableValue]) {
+        var oauth: [String: AnyCodableValue]
+        if case .object(let existing) = fields["oauth"] {
+            oauth = existing
+        } else {
+            oauth = [:]
+        }
+
+        setOAuthValue(&oauth, key: "clientId", value: oauthClientID)
+        setOAuthValue(&oauth, key: "issuer", value: oauthIssuer)
+        setOAuthValue(&oauth, key: "redirectUri", value: oauthRedirectURI)
+        setOAuthValue(&oauth, key: "clientMetadataUrl", value: oauthClientMetadataURL)
+        setOAuthValue(&oauth, key: "mode", value: oauthMode)
+
+        if oauth.isEmpty {
+            fields.removeValue(forKey: "oauth")
+        } else {
+            fields["oauth"] = .object(oauth)
+        }
+
+        let scopes = splitList(oauthScopesString)
+        if scopes.isEmpty {
+            fields.removeValue(forKey: "oauthScopes")
+        } else {
+            fields["oauthScopes"] = .array(scopes.map { .string($0) })
+        }
+    }
+
+    private func setOAuthValue(_ oauth: inout [String: AnyCodableValue], key: String, value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            oauth.removeValue(forKey: key)
+        } else {
+            oauth[key] = .string(trimmed)
+        }
     }
 
     private func addPresetServer() {
@@ -263,19 +486,17 @@ struct AddServerView: View {
             }
         }
 
-        let trimmedName = (presetInputs["serverName"] ?? "").trimmingCharacters(in: .whitespaces)
-        guard !trimmedName.isEmpty else {
-            validationError = "Server name is required."
-            return
-        }
-        if manager.serverExists(name: trimmedName) {
-            validationError = "A server named \"\(trimmedName)\" already exists."
-            return
-        }
-
+        guard let trimmedName = validatedName() else { return }
         let server = preset.buildServer(presetInputs)
         manager.addServer(name: trimmedName, server: server)
         onDismiss()
+    }
+
+    private func splitList(_ text: String) -> [String] {
+        text
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     private func buildDictionary(from pairs: [(key: String, value: String)]) -> [String: String] {
