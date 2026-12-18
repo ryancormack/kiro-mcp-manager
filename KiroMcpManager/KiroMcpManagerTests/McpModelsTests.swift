@@ -125,6 +125,20 @@ import Testing
         #expect(server.fields["disabledTools"] == nil)
     }
 
+    @Test func timeoutFallsBackToLegacyTimeoutMs() throws {
+        let json = #"{"command": "node", "timeoutMs": 1234}"#
+        let server = try JSONDecoder().decode(McpServer.self, from: Data(json.utf8))
+        #expect(server.timeout == 1234)
+        #expect(server.timeoutMs == 1234)
+    }
+
+    @Test func timeoutWinsOverLegacyTimeoutMs() throws {
+        let json = #"{"command": "node", "timeout": 1000, "timeoutMs": 1234}"#
+        let server = try JSONDecoder().decode(McpServer.self, from: Data(json.utf8))
+        #expect(server.timeout == 1000)
+        #expect(server.timeoutMs == 1234)
+    }
+
     @Test func initWithFieldsStdio() {
         let server = McpServer(fields: [
             "command": .string("node"),
@@ -213,6 +227,29 @@ import Testing
         let decoded = try JSONDecoder().decode(McpConfig.self, from: encoded)
         #expect(decoded.mcpServers["test"]?.isDisabled == true)
         #expect(decoded.mcpServers["test"]?.disabledTools == ["x"])
+    }
+
+    @Test func preservesTopLevelIdentityProviderOnMutation() throws {
+        let json = #"""
+        {
+            "identityProvider": {"issuer": "https://idp.example.com", "clientId": "abc"},
+            "mcpServers": {
+                "test": {"command": "echo"}
+            }
+        }
+        """#
+        var config = try JSONDecoder().decode(McpConfig.self, from: Data(json.utf8))
+        config.mcpServers["new"] = McpServer(fields: ["url": .string("https://example.com/mcp")])
+
+        let encoded = try JSONEncoder().encode(config)
+        let root = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let identity = try #require(root["identityProvider"] as? [String: Any])
+        #expect(identity["issuer"] as? String == "https://idp.example.com")
+        #expect(identity["clientId"] as? String == "abc")
+
+        let servers = try #require(root["mcpServers"] as? [String: Any])
+        #expect(servers["test"] != nil)
+        #expect(servers["new"] != nil)
     }
 
     @Test func initWithMcpServersDict() throws {

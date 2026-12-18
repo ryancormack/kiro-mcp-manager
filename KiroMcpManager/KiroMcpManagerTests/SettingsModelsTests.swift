@@ -53,6 +53,28 @@ import Testing
         }
     }
 
+    @Test func sessionHelperSettingsUseOptionalBool() {
+        // These are on by default inside kmux but off outside its rollout.
+        for key in ["chat.sessionMessaging", "chat.localSessions", "chat.cloudSessions"] {
+            #expect(knownSettingsByKey[key]?.type == .optionalBool,
+                    "\(key) must not present an unset value as On")
+        }
+    }
+
+    @Test func outputDetailsControlsArePresent() {
+        let keys = [
+            "chat.tools.argsMode", "chat.tools.showReasoning", "chat.tools.showElapsed",
+            "chat.tools.argsMaxLines", "chat.tools.argsMaxChars",
+            "chat.tools.outputMaxLines", "chat.tools.outputMaxChars",
+            "chat.tools.persistOutput", "chat.tools.showWriteDiffs",
+            "chat.subagent.showPipeline", "chat.subagent.showPrompts",
+            "chat.subagent.showRoles", "chat.subagent.showDeps", "chat.subagent.showResponses",
+        ]
+        for key in keys {
+            #expect(knownSettingsByKey[key] != nil, "Missing output-details setting \(key)")
+        }
+    }
+
     private func duplicates(in keys: [String]) -> [String] {
         var seen = Set<String>()
         var dupes = Set<String>()
