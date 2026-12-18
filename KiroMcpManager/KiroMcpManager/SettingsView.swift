@@ -244,6 +244,9 @@ private struct SettingRow: View {
                         if setting.globalOnly {
                             Badge(text: "Global")
                         }
+                        ForEach(setting.badges, id: \.self) { badge in
+                            Badge(text: badge)
+                        }
                         if isModified {
                             Circle()
                                 .fill(Color.orange)
@@ -411,19 +414,38 @@ private struct StringSettingControl: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        TextField(setting.defaultString ?? "Default", text: $text)
-            .textFieldStyle(.roundedBorder)
-            .font(.callout)
-            .frame(width: 170)
-            .focused($isFocused)
-            .onAppear { text = manager.getString(for: setting.key) ?? "" }
-            .onChange(of: manager.getString(for: setting.key) ?? "") { _, newValue in
-                if !isFocused { text = newValue }
+        HStack(spacing: 4) {
+            TextField(setting.defaultString ?? "Default", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout)
+                .frame(width: setting.presets.isEmpty ? 170 : 142)
+                .focused($isFocused)
+                .onAppear { text = manager.getString(for: setting.key) ?? "" }
+                .onChange(of: manager.getString(for: setting.key) ?? "") { _, newValue in
+                    if !isFocused { text = newValue }
+                }
+                .onChange(of: isFocused) { _, focused in
+                    if !focused { commit() }
+                }
+                .onSubmit { commit() }
+
+            if !setting.presets.isEmpty {
+                Menu {
+                    ForEach(setting.presets) { preset in
+                        Button(preset.label) {
+                            text = preset.value
+                            commit()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "chevron.down.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .frame(width: 24)
+                .help("Choose a common value")
             }
-            .onChange(of: isFocused) { _, focused in
-                if !focused { commit() }
-            }
-            .onSubmit { commit() }
+        }
     }
 
     private func commit() {

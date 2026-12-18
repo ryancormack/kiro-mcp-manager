@@ -94,7 +94,8 @@ The settings catalog tracks the [Kiro CLI settings reference](https://kiro.dev/d
 - **Search** by setting name, key, or description
 - Turn on **Modified** to see only settings explicitly set in `cli.json`
 - Browse categories in the sidebar; a badge shows how many settings are overridden in each
-- Every row shows the setting's key and a description, with a **Global** badge for settings that cannot be overridden per workspace
+- Every row shows the setting's key and a description, with **Global**, **Classic**, **Legacy**, and **Internal** badges where they apply
+- **Output details** controls for tool arguments/output, write diffs, and subagent visibility
 - Boolean settings with a known default show their effective value; settings that inherit from the environment or theme use a **Default / On / Off** picker so an unset value is never shown as "off"
 - Use the **reset** button on any modified setting to remove it from `cli.json` and return to the CLI default
 - **Model Defaults** supports per-model effort levels and full JSON editing for thinking, `max_tokens`, and other model overrides
