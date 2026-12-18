@@ -834,6 +834,10 @@ private struct RawJSONEditor: View {
             }
         }
         .onAppear { text = manager.getJSONString(for: key) }
+        .onChange(of: manager.getJSONString(for: key)) { _, newValue in
+            text = newValue
+            justSaved = false
+        }
     }
 
     private func apply() {

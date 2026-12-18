@@ -11,7 +11,7 @@ struct AddServerView: View {
 
     // Manual stdio fields
     @State private var command = ""
-    @State private var argsString = ""
+    @State private var argValues: [String] = [""]
     @State private var envPairs: [(key: String, value: String)] = [("", "")]
 
     // Manual HTTP fields
@@ -151,7 +151,15 @@ struct AddServerView: View {
     private var stdioFieldsView: some View {
         VStack(alignment: .leading, spacing: 10) {
             LabeledTextField(label: "Command", text: $command, placeholder: "node")
-            LabeledTextField(label: "Args (comma-separated)", text: $argsString, placeholder: "server.js, --port, 3000")
+
+            Text("Arguments")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text("One argument per row, so commas and spaces inside an argument are preserved.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            StringListEditor(items: $argValues, placeholder: "argument")
 
             Text("Environment Variables")
                 .font(.callout)
@@ -259,7 +267,7 @@ struct AddServerView: View {
         let server = editing.server
         serverType = server.isRemote ? 1 : 0
         command = server.command ?? ""
-        argsString = server.args.joined(separator: ", ")
+        argValues = server.args.isEmpty ? [""] : server.args
         envPairs = Self.pairs(from: server.env)
         url = server.url ?? ""
         headerPairs = Self.pairs(from: server.headers)
@@ -358,14 +366,14 @@ struct AddServerView: View {
 
             fields["command"] = .string(trimmedCommand)
 
-            let args = splitList(argsString)
+            let args = Self.normalizedArguments(argValues)
             if args.isEmpty {
                 fields.removeValue(forKey: "args")
             } else {
                 fields["args"] = .array(args.map { .string($0) })
             }
 
-            let env = buildDictionary(from: envPairs)
+            let env = Self.buildDictionary(from: envPairs)
             if env.isEmpty {
                 fields.removeValue(forKey: "env")
             } else {
@@ -386,14 +394,14 @@ struct AddServerView: View {
 
             fields["url"] = .string(trimmedURL)
 
-            let headers = buildDictionary(from: headerPairs)
+            let headers = Self.buildDictionary(from: headerPairs)
             if headers.isEmpty {
                 fields.removeValue(forKey: "headers")
             } else {
                 fields["headers"] = .object(headers.mapValues { .string($0) })
             }
 
-            let env = buildDictionary(from: envPairs)
+            let env = Self.buildDictionary(from: envPairs)
             if env.isEmpty {
                 fields.removeValue(forKey: "env")
             } else {
@@ -407,14 +415,29 @@ struct AddServerView: View {
             applyOAuth(to: &fields)
         }
 
-        // Shared options.
-        if let value = Int(requestTimeout.trimmingCharacters(in: .whitespaces)) {
+        // Shared options. Non-empty invalid values are rejected rather than
+        // being treated as a reset, which would silently drop a timeout.
+        let requestText = requestTimeout.trimmingCharacters(in: .whitespaces)
+        let connectText = connectTimeout.trimmingCharacters(in: .whitespaces)
+        if !requestText.isEmpty && Self.parseTimeout(requestText) == nil {
+            validationError = "Request Timeout must be a non-negative whole number of milliseconds."
+            return nil
+        }
+        if !connectText.isEmpty && Self.parseTimeout(connectText) == nil {
+            validationError = "Connect Timeout must be a non-negative whole number of milliseconds."
+            return nil
+        }
+
+        if let value = Self.parseTimeout(requestText) {
             fields["requestTimeout"] = .int(value)
         } else {
             fields.removeValue(forKey: "requestTimeout")
         }
 
-        if let value = Int(connectTimeout.trimmingCharacters(in: .whitespaces)) {
+        // `timeout` is the current spelling and wins over the legacy alias.
+        // Remove both when clearing so the effective value cannot linger.
+        fields.removeValue(forKey: "timeoutMs")
+        if let value = Self.parseTimeout(connectText) {
             fields["timeout"] = .int(value)
         } else {
             fields.removeValue(forKey: "timeout")
@@ -492,6 +515,18 @@ struct AddServerView: View {
         onDismiss()
     }
 
+    static func normalizedArguments(_ values: [String]) -> [String] {
+        // Only empty rows are discarded. Whitespace and commas are valid
+        // argument content and must survive an edit round trip.
+        values.filter { !$0.isEmpty }
+    }
+
+    static func parseTimeout(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let value = Int(trimmed), value >= 0 else { return nil }
+        return value
+    }
+
     private func splitList(_ text: String) -> [String] {
         text
             .split(separator: ",")
@@ -499,13 +534,13 @@ struct AddServerView: View {
             .filter { !$0.isEmpty }
     }
 
-    private func buildDictionary(from pairs: [(key: String, value: String)]) -> [String: String] {
+    static func buildDictionary(from pairs: [(key: String, value: String)]) -> [String: String] {
         var result: [String: String] = [:]
         for pair in pairs {
-            let k = pair.key.trimmingCharacters(in: .whitespaces)
-            let v = pair.value.trimmingCharacters(in: .whitespaces)
-            if !k.isEmpty {
-                result[k] = v
+            let key = pair.key.trimmingCharacters(in: .whitespaces)
+            // Values are data: preserve intentional leading/trailing spaces.
+            if !key.isEmpty {
+                result[key] = pair.value
             }
         }
         return result
@@ -581,5 +616,45 @@ struct KeyValueEditor: View {
     private func removePair(at index: Int) {
         guard pairs.count > 1 else { return }
         pairs.remove(at: index)
+    }
+}
+struct StringListEditor: View {
+    @Binding var items: [String]
+    let placeholder: String
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(items.indices, id: \.self) { index in
+                HStack(spacing: 6) {
+                    TextField(placeholder, text: Binding(
+                        get: { items[index] },
+                        set: { items[index] = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout)
+
+                    Button(action: { removeItem(at: index) }) {
+                        Image(systemName: "minus.circle")
+                            .foregroundStyle(.red.opacity(0.7))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(items.count <= 1)
+                }
+            }
+
+            HStack {
+                Button(action: { items.append("") }) {
+                    Label("Add", systemImage: "plus.circle")
+                        .font(.callout)
+                }
+                .buttonStyle(.borderless)
+                Spacer()
+            }
+        }
+    }
+
+    private func removeItem(at index: Int) {
+        guard items.count > 1 else { return }
+        items.remove(at: index)
     }
 }

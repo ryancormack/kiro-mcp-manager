@@ -136,6 +136,13 @@ struct McpServer: Codable, Sendable {
     /// Connection timeout in milliseconds. `timeout` wins over `timeoutMs`.
     var timeout: Int? {
         if case .int(let v) = fields["timeout"] { return v }
+        if case .int(let v) = fields["timeoutMs"] { return v }
+        return nil
+    }
+
+    /// The legacy spelling, read only when `timeout` is absent.
+    var timeoutMs: Int? {
+        if case .int(let v) = fields["timeoutMs"] { return v }
         return nil
     }
 
